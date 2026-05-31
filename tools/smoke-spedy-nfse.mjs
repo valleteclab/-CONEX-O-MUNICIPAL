@@ -125,7 +125,7 @@ async function main() {
   let invoice;
   try {
     invoice = await spedy('POST', '/service-invoices', { body: invoicePayload, apiKey: company.apiKey });
-    ok(`NFS-e aceita — id=${invoice?.id} status=${invoice?.status}`);
+    ok(`NFS-e aceita — id=${invoice?.id} status=${invoice?.status} ambiente=${invoice?.environmentType ?? '?'}`);
   } catch (err) {
     fail(`Emissão recusada: ${err.message}`);
     if (err.payload) detail(err.payload);
@@ -135,12 +135,14 @@ async function main() {
   // 4) Status (poll curto)
   if (invoice?.id) {
     step(4, 'Consultando status do processamento');
+    let last;
     for (let i = 1; i <= 5; i++) {
       try {
         const st = await spedy('GET', `/service-invoices/${encodeURIComponent(invoice.id)}`, { apiKey: company.apiKey });
+        last = st;
         const ps = st?.processingDetail;
-        console.log(`    tentativa ${i}: status=${c.bold}${st?.status}${c.reset}` +
-          (ps?.message ? ` — ${ps.message}` : '') + (st?.number ? ` (nº ${st.number})` : ''));
+        console.log(`    tentativa ${i}: ambiente=${c.bold}${st?.environmentType}${c.reset} status=${c.bold}${st?.status}${c.reset}` +
+          (ps?.message ? ` — ${ps.message}` : '') + (ps?.code ? ` [${ps.code}]` : '') + (st?.number ? ` (nº ${st.number})` : ''));
         if (['authorized', 'rejected', 'denied', 'canceled'].includes((st?.status ?? '').toLowerCase())) {
           if (st.status === 'authorized') ok(`Autorizada — nº ${st.number}, chave ${st.accessKey ?? 'n/d'}`);
           else warn(`Status final: ${st.status}`);
@@ -151,6 +153,17 @@ async function main() {
         break;
       }
       if (i < 5) await new Promise((r) => setTimeout(r, 3000));
+    }
+
+    // Dicas sobre o ambiente da conta Spedy (controlado no painel, não pela API).
+    const env = last?.environmentType;
+    const code = last?.processingDetail?.code;
+    if (last?.status === 'authorized' && env === 'simulation') {
+      warn('Ambiente = SIMULAÇÃO: a autorização é MOCKADA (não é NFS-e fiscal real).');
+      warn('Para emissão de verdade, mude a empresa para Homologação/Produção no painel da Spedy.');
+    } else if (env === 'development' && code === 'E0717') {
+      warn('Ambiente = HOMOLOGAÇÃO (development): assinatura não aplicada (E0717).');
+      warn('Verifique no painel da Spedy se o certificado está habilitado para assinar, ou contate o suporte.');
     }
   }
 
